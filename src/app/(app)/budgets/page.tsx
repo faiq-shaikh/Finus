@@ -1,0 +1,3 @@
+import{createClient}from"@/lib/supabase/server";import{BudgetManager}from"@/components/budget-manager";import type{Budget,ExpenseCategory}from"@/types/database";
+export const metadata={title:"Budgets"};
+export default async function BudgetsPage(){const s=await createClient();const[b,c]=await Promise.all([s.from("budgets").select("*").order("created_at",{ascending:false}),s.from("expense_categories").select("*").order("name")]);return<div className="page"><div className="page-heading"><h1>Budgets</h1><p>Set category spending limits by week or month.</p></div><BudgetManager budgets={(b.data??[])as Budget[]} categories={(c.data??[])as ExpenseCategory[]}/></div>}
