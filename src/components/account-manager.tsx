@@ -2,16 +2,20 @@
 
 import { useRouter } from "next/navigation";
 import { useState } from "react";
-import { ArrowRightLeft, Plus, Trash2 } from "lucide-react";
+import { ArrowRightLeft, Plus } from "lucide-react";
 import { createClient } from "@/lib/supabase/client";
-import { ACCOUNT_TYPE_META } from "@/lib/constants";
 import type { Account, AccountType } from "@/types/database";
-import { formatPKR } from "@/lib/utils";
+import { formatPKR, getTodayLocalDate } from "@/lib/utils";
 
 export function AccountManager({ accounts }: { accounts: Account[] }) {
   const router = useRouter();
   const [error, setError] = useState("");
   const [success, setSuccess] = useState("");
+  const [transferFrom, setTransferFrom] = useState("");
+  const activeAccounts = accounts.filter((account) => account.is_active);
+  const transferSourceId = activeAccounts.some((account) => account.id === transferFrom)
+    ? transferFrom
+    : activeAccounts[0]?.id ?? "";
 
   async function submitAccount(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -20,23 +24,42 @@ export function AccountManager({ accounts }: { accounts: Account[] }) {
     const form = new FormData(event.currentTarget);
     const supabase = createClient();
     const { data: { user } } = await supabase.auth.getUser();
-    if (!user) return;
-    const type = String(form.get("account_type")) as AccountType;
+    if (!user) {
+      setError("Please sign in again.");
+      return;
+    }
+    const savings = form.get("is_savings") === "on";
+    const accountType: AccountType = savings ? "savings" : "cash";
     const balance = Number(form.get("opening_balance"));
     const { error: insertError } = await supabase.from("accounts").insert({
       user_id: user.id,
       name: String(form.get("name")).trim(),
-      account_type: type,
+      account_type: accountType,
       opening_balance: balance,
       current_balance: balance,
-      is_active: form.get("is_active") === "on",
-      include_in_available: form.get("include_in_available") === "on",
-      color: ACCOUNT_TYPE_META[type].defaultColor,
+      is_active: true,
+      include_in_available: !savings,
+      color: savings ? "#8b5cf6" : "#10b981",
     });
     if (insertError) setError(insertError.message);
     else {
-      setSuccess("Account created successfully.");
+      setSuccess("Account added.");
       event.currentTarget.reset();
+      router.refresh();
+    }
+  }
+
+  async function updateAccount(account: Account, changes: Partial<Account>) {
+    setError("");
+    setSuccess("");
+    const savings = changes.account_type === "savings";
+    const { error: updateError } = await createClient().from("accounts").update({
+      ...changes,
+      ...(changes.account_type ? { include_in_available: !savings } : {}),
+    }).eq("id", account.id);
+    if (updateError) setError(updateError.message);
+    else {
+      setSuccess("Account updated.");
       router.refresh();
     }
   }
@@ -46,8 +69,7 @@ export function AccountManager({ accounts }: { accounts: Account[] }) {
     setError("");
     setSuccess("");
     const form = new FormData(event.currentTarget);
-    const supabase = createClient();
-    const { error: rpcError } = await supabase.rpc("rpc_create_transfer", {
+    const { error: rpcError } = await createClient().rpc("rpc_create_transfer", {
       p_from_account_id: String(form.get("from_account_id")),
       p_to_account_id: String(form.get("to_account_id")),
       p_amount: Number(form.get("amount")),
@@ -56,21 +78,8 @@ export function AccountManager({ accounts }: { accounts: Account[] }) {
     });
     if (rpcError) setError(rpcError.message);
     else {
-      setSuccess("Transfer completed successfully.");
+      setSuccess("Transfer completed.");
       event.currentTarget.reset();
-      router.refresh();
-    }
-  }
-
-  async function deleteAccount(id: string) {
-    if (!window.confirm("Delete this account? This only works if its balance is zero.")) return;
-    setError("");
-    setSuccess("");
-    const supabase = createClient();
-    const { error: rpcError } = await supabase.rpc("rpc_delete_account", { p_account_id: id });
-    if (rpcError) setError(rpcError.message);
-    else {
-      setSuccess("Account deleted.");
       router.refresh();
     }
   }
@@ -83,47 +92,37 @@ export function AccountManager({ accounts }: { accounts: Account[] }) {
         <section className="card card-pad">
           <h2 style={{ margin:"0 0 14px", fontSize:16 }}>Add account</h2>
           <form className="form-grid" onSubmit={submitAccount}>
-            <div className="field"><label htmlFor="name">Account name</label><input className="input" id="name" name="name" required maxLength={60} /></div>
-            <div className="field"><label htmlFor="account_type">Account type</label>
-              <select className="select" id="account_type" name="account_type" defaultValue="cash">
-                {Object.entries(ACCOUNT_TYPE_META).map(([value, meta]) => <option key={value} value={value}>{meta.label}</option>)}
-              </select>
-            </div>
-            <div className="field"><label htmlFor="opening_balance">Opening balance (PKR)</label><input className="input" id="opening_balance" name="opening_balance" type="number" min="0" step="0.01" defaultValue="0" required /></div>
-            <div className="field" style={{ justifyContent:"end", gap:10 }}>
-              <label><input type="checkbox" name="is_active" defaultChecked /> Active account</label>
-              <label><input type="checkbox" name="include_in_available" defaultChecked /> Include in available money</label>
-            </div>
+            <div className="field"><label>Account name</label><input className="input" name="name" placeholder="Cash, Easypaisa, or Bank" required maxLength={60} /></div>
+            <div className="field"><label>Opening balance (PKR)</label><input className="input" name="opening_balance" type="number" min="0" step="0.01" defaultValue="0" required /></div>
+            <label className="field" style={{ justifyContent:"center" }}><span><input type="checkbox" name="is_savings" /> Savings account (excluded from daily spending)</span></label>
             <button className="btn" style={{ gridColumn:"1/-1" }}><Plus size={16} /> Add account</button>
           </form>
         </section>
-
         <section className="card card-pad">
           <h2 style={{ margin:"0 0 14px", fontSize:16 }}>Transfer between accounts</h2>
           <form className="form-grid" onSubmit={transfer}>
-            <div className="field"><label htmlFor="from_account_id">From</label><select className="select" id="from_account_id" name="from_account_id" required>{accounts.map((a) => <option key={a.id} value={a.id}>{a.name} — {formatPKR(a.current_balance)}</option>)}</select></div>
-            <div className="field"><label htmlFor="to_account_id">To</label><select className="select" id="to_account_id" name="to_account_id" required>{accounts.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}</select></div>
-            <div className="field"><label htmlFor="amount">Amount (PKR)</label><input className="input" id="amount" name="amount" type="number" min="0.01" step="0.01" required /></div>
-            <div className="field"><label htmlFor="local_date">Date</label><input className="input" id="local_date" name="local_date" type="date" defaultValue={new Date().toISOString().slice(0,10)} required /></div>
-            <div className="field full"><label htmlFor="description">Description (optional)</label><input className="input" id="description" name="description" maxLength={200} /></div>
-            <button className="btn" style={{ gridColumn:"1/-1" }}><ArrowRightLeft size={16} /> Transfer</button>
+            <div className="field"><label>From</label><select className="select" name="from_account_id" required value={transferSourceId} onChange={(event) => setTransferFrom(event.target.value)}>{activeAccounts.map((account) => <option key={account.id} value={account.id}>{account.name} — {formatPKR(account.current_balance)}</option>)}</select></div>
+            <div className="field"><label>To</label><select className="select" name="to_account_id" required>{activeAccounts.filter((account) => account.id !== transferSourceId).map((account) => <option key={account.id} value={account.id}>{account.name} — {formatPKR(account.current_balance)}</option>)}</select></div>
+            <div className="field"><label>Amount (PKR)</label><input className="input" name="amount" type="number" min="0.01" step="0.01" required /></div>
+            <div className="field"><label>Date</label><input className="input" name="local_date" type="date" defaultValue={getTodayLocalDate()} required /></div>
+            <div className="field full"><label>Note (optional)</label><input className="input" name="description" maxLength={200} /></div>
+            <button className="btn" style={{ gridColumn:"1/-1" }} disabled={activeAccounts.length < 2}><ArrowRightLeft size={16} /> Transfer</button>
           </form>
         </section>
       </div>
-
-      <div className="grid-3" style={{ marginTop:16 }}>
-        {accounts.map((account) => (
-          <article className="card account-card" key={account.id}>
-            <div className="account-card-header">
-              <div className="account-icon" style={{ background:account.color }}>{account.account_type === "cash" ? "Rs" : "A"}</div>
-              <button className="btn btn-secondary icon-btn" title="Delete account" aria-label={`Delete ${account.name}`} onClick={() => deleteAccount(account.id)}><Trash2 size={15} /></button>
+      <section className="card card-pad" style={{ marginTop:16 }}>
+        <h2 style={{ margin:"0 0 14px", fontSize:16 }}>Your money</h2>
+        {accounts.length === 0 && <div className="empty">Add your first account to get started.</div>}
+        <div style={{ display:"grid", gap:10 }}>
+          {accounts.map((account) => <article key={account.id} style={{ display:"grid", gridTemplateColumns:"1fr auto", alignItems:"center", gap:12, padding:"12px 0", borderBottom:"1px solid #edf0f4" }}>
+            <div><strong>{account.name}</strong><div className="stat-sub">{formatPKR(account.current_balance)}{account.account_type === "savings" ? " · Savings" : ""}</div></div>
+            <div style={{ display:"flex", alignItems:"center", gap:14, fontSize:12 }}>
+              <label><input type="checkbox" checked={account.is_active} onChange={(event) => updateAccount(account, { is_active:event.target.checked })} /> Active</label>
+              <label><input type="checkbox" checked={account.account_type === "savings"} onChange={(event) => updateAccount(account, { account_type:event.target.checked ? "savings" : "cash" })} /> Savings</label>
             </div>
-            <p style={{ margin:"15px 0 4px", color:"#64748b", fontSize:12 }}>{account.name}</p>
-            <strong style={{ fontSize:21 }}>{formatPKR(account.current_balance)}</strong>
-            <p style={{ margin:"9px 0 0", color:"#94a3b8", fontSize:11 }}>{ACCOUNT_TYPE_META[account.account_type].label}</p>
-          </article>
-        ))}
-      </div>
+          </article>)}
+        </div>
+      </section>
     </div>
   );
 }

@@ -79,7 +79,7 @@ export function PlanningDaysControl({
   return (
     <div>
       <p style={{ margin:"0 0 10px", color:"#64748b", fontSize:13 }}>
-        {formatPKR(spendableBalance)} available after upcoming expenses and reserves.
+        {formatPKR(spendableBalance)} in active, non-savings accounts before dues and reserve.
       </p>
       <form onSubmit={save} style={{ display:"flex", alignItems:"end", gap:8 }}>
         <div className="field" style={{ flex:1 }}>
@@ -99,7 +99,7 @@ export function PlanningDaysControl({
         <button className="btn" type="submit">Save</button>
       </form>
       <div style={{ display:"flex", alignItems:"center", justifyContent:"space-between", marginTop:10 }}>
-        <span style={{ fontSize:13, color:"#64748b" }}>Daily plan</span>
+        <span style={{ fontSize:13, color:"#64748b" }}>Before dues and reserve</span>
         <strong style={{ fontSize:19 }}>{formatPKR(Math.max(0, plannedDailyAmount))}<span style={{ fontSize:12, color:"#64748b" }}> / day</span></strong>
       </div>
       {saved && <p className="stat-sub" role="status" style={{ color:"#059669" }}>Plan saved.</p>}

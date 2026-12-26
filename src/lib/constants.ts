@@ -54,13 +54,16 @@ export const MEAL_SLOT_LABELS: Record<MealSlot, string> = {
  * Users can import them with one click into their own private Food Price Database.
  */
 export const SAMPLE_FOOD_PRICES = [
-  { item_name: "Roti", price: 20, unit: "1 piece", category: "Staples", shop: "Local Tandoor" },
-  { item_name: "Paratha", price: 60, unit: "1 piece", category: "Breakfast", shop: "Campus Cafe" },
-  { item_name: "Tea", price: 50, unit: "1 cup", category: "Drinks", shop: "Dhaba / Cafe" },
-  { item_name: "Egg", price: 35, unit: "1 piece", category: "Breakfast", shop: "Local Shop" },
-  { item_name: "Rice plate", price: 180, unit: "1 plate", category: "Meals", shop: "University Canteen" },
-  { item_name: "Chicken meal", price: 250, unit: "1 serving", category: "Meals", shop: "Mess / Restaurant" },
-  { item_name: "Water bottle", price: 50, unit: "500 ml", category: "Drinks", shop: "Tuck Shop" },
+  { item_name: "Roti", price: 30, unit: "1 piece", category: "Staples", shop: "Sample price; verify locally" },
+  { item_name: "Sada biryani", price: 130, unit: "1 plate", category: "Meals", shop: "Sample listing; verify locally" },
+  { item_name: "Chicken biryani", price: 260, unit: "1 plate", category: "Meals", shop: "Sample listing; verify locally" },
+  { item_name: "Paratha", price: 60, unit: "1 piece", category: "Breakfast", shop: "Estimate; verify locally" },
+  { item_name: "Tea", price: 60, unit: "1 cup", category: "Drinks", shop: "Estimate; verify locally" },
+  { item_name: "Egg", price: 40, unit: "1 piece", category: "Breakfast", shop: "Estimate; verify locally" },
+  { item_name: "Daal or vegetable plate", price: 150, unit: "1 plate", category: "Meals", shop: "Estimate; verify locally" },
+  { item_name: "Chicken meal without roti", price: 350, unit: "1 serving", category: "Meals", shop: "Estimate; verify locally" },
+  { item_name: "Chana plate", price: 120, unit: "1 plate", category: "Meals", shop: "Estimate; verify locally" },
+  { item_name: "Snack", price: 100, unit: "1 serving", category: "Snacks", shop: "Estimate; verify locally" },
 ];
 
 export const CATEGORY_COLOR_PALETTE = [
@@ -79,5 +82,7 @@ export const DEFAULT_EXPENSE_CATEGORY_SLUGS = {
   OUTING: "outing",
   LATE_NIGHT: "late-night-food",
   UNIVERSITY: "university-expenses",
+  TRANSPORT: "transport",
+  OTHER: "other",
 };
 

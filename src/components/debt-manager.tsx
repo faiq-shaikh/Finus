@@ -4,7 +4,7 @@ import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { Plus } from "lucide-react";
 import { createClient } from "@/lib/supabase/client";
-import { formatPKR } from "@/lib/utils";
+import { formatPKR, getTodayLocalDate } from "@/lib/utils";
 import type { Account, Debt } from "@/types/database";
 
 export function DebtManager({ debts, accounts }: { debts: Debt[]; accounts: Account[] }) {
@@ -16,17 +16,16 @@ export function DebtManager({ debts, accounts }: { debts: Debt[]; accounts: Acco
     event.preventDefault(); setError(""); setSuccess("");
     const form=new FormData(event.currentTarget);
     const supabase=createClient();
-    const {data:{user}}=await supabase.auth.getUser(); if(!user)return;
-    const principal=Number(form.get("principal_amount"));
-    const {error:insertError}=await supabase.from("debts").insert({
-      user_id:user.id, person_name:String(form.get("person_name")).trim(),
-      debt_type:String(form.get("debt_type")), principal_amount:principal,
-      remaining_amount:principal, record_date:String(form.get("record_date")),
-      due_date:String(form.get("due_date") || "") || null,
-      description:String(form.get("description") || "").trim() || null,
-      status:"unpaid",
+    const {error:insertError}=await supabase.rpc("rpc_create_debt",{
+      p_person_name:String(form.get("person_name")).trim(),
+      p_debt_type:String(form.get("debt_type")),
+      p_amount:Number(form.get("principal_amount")),
+      p_account_id:String(form.get("account_id")),
+      p_record_date:String(form.get("record_date")),
+      p_due_date:String(form.get("due_date") || "") || null,
+      p_description:String(form.get("description") || "").trim() || null,
     });
-    if(insertError)setError(insertError.message); else {setSuccess("Debt record added.");event.currentTarget.reset();router.refresh();}
+    if(insertError)setError(insertError.message); else {setSuccess("Debt added and account balance updated.");event.currentTarget.reset();router.refresh();}
   }
 
   async function repay(event:React.FormEvent<HTMLFormElement>) {
@@ -56,7 +55,8 @@ export function DebtManager({ debts, accounts }: { debts: Debt[]; accounts: Acco
         <div className="field"><label>Person name</label><input className="input" name="person_name" maxLength={80} required /></div>
         <div className="field"><label>Type</label><select className="select" name="debt_type"><option value="i_owe">I owe them</option><option value="owed_to_me">They owe me</option></select></div>
         <div className="field"><label>Amount (PKR)</label><input className="input" name="principal_amount" type="number" min="0.01" step="0.01" required /></div>
-        <div className="field"><label>Record date</label><input className="input" name="record_date" type="date" defaultValue={new Date().toISOString().slice(0,10)} required /></div>
+        <div className="field"><label>Account</label><select className="select" name="account_id" required>{accounts.map(a=><option key={a.id} value={a.id}>{a.name} — {formatPKR(a.current_balance)}</option>)}</select></div>
+        <div className="field"><label>Record date</label><input className="input" name="record_date" type="date" defaultValue={getTodayLocalDate()} required /></div>
         <div className="field full"><label>Due date (optional)</label><input className="input" name="due_date" type="date" /></div>
         <div className="field full"><label>Description</label><textarea className="textarea" name="description" maxLength={300} /></div>
         <button className="btn" style={{gridColumn:"1/-1"}}><Plus size={16}/> Add record</button>
@@ -64,8 +64,8 @@ export function DebtManager({ debts, accounts }: { debts: Debt[]; accounts: Acco
       <section className="card card-pad"><h2 style={{margin:"0 0 14px",fontSize:16}}>Record repayment</h2><form className="form-grid" onSubmit={repay}>
         <div className="field full"><label>Debt</label><select className="select" name="debt_id" required>{debts.filter(d=>d.status!=="paid").map(d=><option key={d.id} value={d.id}>{d.person_name} — {formatPKR(d.remaining_amount)} remaining</option>)}</select></div>
         <div className="field"><label>Amount (PKR)</label><input className="input" name="amount" type="number" min="0.01" step="0.01" required /></div>
-        <div className="field"><label>Account</label><select className="select" name="account_id" required>{accounts.map(a=><option key={a.id} value={a.id}>{a.name}</option>)}</select></div>
-        <div className="field full"><label>Payment date</label><input className="input" name="payment_date" type="date" defaultValue={new Date().toISOString().slice(0,10)} required /></div>
+        <div className="field"><label>Account</label><select className="select" name="account_id" required>{accounts.map(a=><option key={a.id} value={a.id}>{a.name} — {formatPKR(a.current_balance)}</option>)}</select></div>
+        <div className="field full"><label>Payment date</label><input className="input" name="payment_date" type="date" defaultValue={getTodayLocalDate()} required /></div>
         <div className="field full"><label>Notes</label><input className="input" name="notes" maxLength={240} /></div>
         <button className="btn" style={{gridColumn:"1/-1"}}>Record payment</button>
       </form></section>

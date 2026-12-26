@@ -59,6 +59,7 @@ export interface BudgetRecommendationInput {
   today: string; // YYYY-MM-DD
   totalBalance: number;
   availableSpendingMoney: number; // after savings accounts & reserved savings goals
+  spendableAccountIds?: string[];
   period: AllowancePeriod | null;
   allowanceTransactions: AllowanceTransaction[];
   transactions: Transaction[];
@@ -96,6 +97,10 @@ export interface BudgetRecommendation {
 
   // Daily realistic budget
   recommendedDailyLimit: number;
+  flexibleDailySpending: number;
+  foodBudgetAmount: number;
+  foodBudgetLevel: "basic" | "normal" | "comfortable" | "not_affordable" | "not_configured";
+  dailyShortfall: number;
   essentialDailyAllowance: number;
   optionalDailyAllowance: number;
   estimatedDailyFoodCost: number;
@@ -143,6 +148,47 @@ function getDefaultPeriodDates(today: string, frequency: "weekly" | "monthly"): 
     start: startDt.toISOString().slice(0, 10),
     end: endDt.toISOString().slice(0, 10),
   };
+}
+
+export interface FoodLevelCosts {
+  basic: number | null;
+  normal: number | null;
+  comfortable: number | null;
+}
+
+export function calculateFoodLevelCosts(foodPrices: FoodPrice[], mealsPerDay: number): FoodLevelCosts {
+  if (mealsPerDay <= 0) return { basic: null, normal: null, comfortable: null };
+
+  const priceOf = (...names: string[]): number | null => {
+    const item = foodPrices.find((food) => {
+      const name = food.item_name.toLowerCase().trim();
+      return names.some((candidate) => name.includes(candidate));
+    });
+    return item ? toNumber(item.price) : null;
+  };
+  const roti = priceOf("roti");
+  const paratha = priceOf("paratha");
+  const tea = priceOf("tea");
+  const egg = priceOf("egg");
+  const daal = priceOf("daal", "dal", "vegetable plate", "vegetable");
+  const sadaBiryani = priceOf("sada biryani", "plain biryani");
+  const chickenBiryani = priceOf("chicken biryani");
+  const chickenMeal = priceOf("chicken meal");
+  const snack = priceOf("snack");
+  const scale = mealsPerDay / 3;
+
+  const basic = paratha !== null && tea !== null && roti !== null && daal !== null
+    ? roundMoney((paratha + tea + (daal + 2 * roti) * 2) * scale)
+    : null;
+  const normal = basic !== null && paratha !== null && tea !== null && daal !== null &&
+      roti !== null && egg !== null && chickenBiryani !== null
+    ? roundMoney((paratha + egg + tea + daal + 2 * roti + chickenBiryani) * scale)
+    : null;
+  const comfortable = normal !== null && paratha !== null && egg !== null && tea !== null &&
+      chickenBiryani !== null && chickenMeal !== null && roti !== null && snack !== null
+    ? roundMoney((paratha + egg + tea + chickenBiryani + chickenMeal + 2 * roti + snack) * scale)
+    : null;
+  return { basic, normal, comfortable };
 }
 
 /**
@@ -211,7 +257,10 @@ export function computeBudgetRecommendation(input: BudgetRecommendationInput): B
 
   const periodExpenses = roundMoney(periodExpenseTxs.reduce((s, t) => s + toNumber(t.amount), 0));
   const todaySpending = roundMoney(
-    expenseTxs.filter((t) => t.local_date === today).reduce((s, t) => s + toNumber(t.amount), 0)
+    expenseTxs
+      .filter((t) => t.local_date === today && t.reference_type !== "upcoming_expense")
+      .filter((t) => !input.spendableAccountIds || input.spendableAccountIds.includes(t.account_id))
+      .reduce((s, t) => s + toNumber(t.amount), 0)
   );
 
   // Category breakdown for current period
@@ -335,85 +384,59 @@ export function computeBudgetRecommendation(input: BudgetRecommendationInput): B
   let optionalDailyAllowance = 0;
   let isShortfall = false;
 
-  if (effectivePoolForToday <= 0) {
-    recommendedDailyLimit = 0;
-    optionalDailyAllowance = 0;
-    isShortfall = essentialNeededForRemainingDays > 0 || rawSpendable < 0;
-  } else if (essentialDailyAllowance > 0) {
-    const surplusAfterEssentials = effectivePoolForToday - essentialNeededForRemainingDays;
-    if (surplusAfterEssentials >= 0) {
-      const outingRatio = Math.min(1, Math.max(0, toNumber(settings.optional_outing_ratio || 0.25)));
-      // Keep a slight cushion instead of encouraging burning 100% of surplus immediately
-      const allocatedSurplusDaily = (surplusAfterEssentials / remainingDays) * Math.max(0.5, 1 - outingRatio * 0.25);
-      optionalDailyAllowance = roundMoney(allocatedSurplusDaily);
-      recommendedDailyLimit = roundMoney(essentialDailyAllowance + optionalDailyAllowance);
-    } else {
-      // Honest shortfall: essentials exceed spendable funds
-      isShortfall = true;
-      recommendedDailyLimit = roundMoney(effectivePoolForToday / remainingDays);
-      optionalDailyAllowance = 0;
-    }
+  // Today's expenses have already reduced account balances. Add them back to
+  // reconstruct today's starting spendable amount before allocating the period.
+  const spendableAtStartOfToday = roundMoney(spendableBalance + todaySpending);
+  recommendedDailyLimit = roundMoney(Math.max(0, spendableAtStartOfToday) / remainingDays);
+  optionalDailyAllowance = roundMoney(Math.max(0, recommendedDailyLimit - essentialDailyAllowance));
+  const dailyShortfall = roundMoney(Math.max(0, -rawSpendable));
+  isShortfall = rawSpendable < 0;
+  const dailyEssentials = roundMoney(estimatedDailyTransportCost + estimatedDailyUniversityCost);
+  const dailyFoodCapacity = roundMoney(Math.max(0, recommendedDailyLimit - dailyEssentials));
+  const foodLevels = calculateFoodLevelCosts(foodPrices, settings.meals_per_day ?? 3);
+  let foodBudgetLevel: BudgetRecommendation["foodBudgetLevel"] = "not_configured";
+  let foodBudgetAmount = 0;
+  if (foodLevels.basic === null) {
+    foodBudgetLevel = "not_configured";
+  } else if (dailyFoodCapacity >= (foodLevels.comfortable ?? Number.POSITIVE_INFINITY)) {
+    foodBudgetLevel = "comfortable";
+    foodBudgetAmount = foodLevels.comfortable ?? 0;
+  } else if (dailyFoodCapacity >= (foodLevels.normal ?? Number.POSITIVE_INFINITY)) {
+    foodBudgetLevel = "normal";
+    foodBudgetAmount = foodLevels.normal ?? 0;
+  } else if (dailyFoodCapacity >= foodLevels.basic) {
+    foodBudgetLevel = "basic";
+    foodBudgetAmount = foodLevels.basic;
   } else {
-    // No food routine or history yet: conservative split of spendable balance
-    const flatDaily = effectivePoolForToday / remainingDays;
-    optionalDailyAllowance = roundMoney(flatDaily * 0.3);
-    recommendedDailyLimit = roundMoney(flatDaily);
+    foodBudgetLevel = "not_affordable";
+    foodBudgetAmount = 0;
   }
+  const flexibleDailySpending = foodBudgetLevel === "not_affordable" ||
+      (foodBudgetLevel === "not_configured" && (settings.meals_per_day ?? 3) > 0)
+    ? 0
+    : roundMoney(Math.max(0, dailyFoodCapacity - foodBudgetAmount));
 
   const remainingTodayAllowance = roundMoney(recommendedDailyLimit - todaySpending);
 
   // Financial Shortage Prediction
-  const paceDaily =
-    avgHistoricalDailySpend > 0
-      ? Math.max(essentialDailyAllowance, avgHistoricalDailySpend)
-      : essentialDailyAllowance > 0
-      ? essentialDailyAllowance
-      : periodExpenses > 0
-      ? periodExpenses / daysElapsed
-      : 0;
-
-  // Remaining future days excluding today's already-counted expenses
-  const expectedRemainingExpenses = roundMoney(
-    paceDaily * Math.max(0, remainingDays - 1) + Math.max(0, paceDaily - todaySpending)
-  );
-  const projectedEndingBalance = roundMoney(
-    availableSpendingMoney - upcomingObligations - debtsDueInPeriod - expectedRemainingExpenses
-  );
-  const projectedShortfall = projectedEndingBalance < 0 ? roundMoney(Math.abs(projectedEndingBalance)) : 0;
+  const projectedEndingBalance = spendableBalance;
+  const projectedShortfall = dailyShortfall;
 
   // Warning Level & Actionable Alerts
   const warnings: string[] = [];
   const recommendations: string[] = [];
   let warningLevel: WarningLevel = "healthy";
 
-  const pctSpent = totalPeriodPool > 0 ? Math.round((periodExpenses / totalPeriodPool) * 100) : 0;
-  const pctElapsed = Math.round((daysElapsed / totalDaysInPeriod) * 100);
-
-  if (rawSpendable < 0 || (essentialDailyAllowance > 0 && essentialNeededForRemainingDays > effectivePoolForToday)) {
+  if (rawSpendable < 0) {
     warningLevel = "insufficient";
-    const gap = roundMoney(Math.max(Math.abs(Math.min(0, rawSpendable)), essentialNeededForRemainingDays - effectivePoolForToday));
-    warnings.push(
-      `Essential expenses and obligations exceed your available spending money by Rs. ${Math.round(gap).toLocaleString("en-PK")}.`
-    );
+    warnings.push(`You are short by Rs. ${Math.round(dailyShortfall).toLocaleString("en-PK")} after dues and your emergency reserve.`);
     recommendations.push("Pause non-essential outings and late-night food orders immediately.");
     recommendations.push("Review upcoming expenses or ask for temporary support/additional allowance.");
-  } else if (projectedEndingBalance < 0) {
+  } else if (foodBudgetLevel === "not_affordable") {
     warningLevel = "critical";
-    warnings.push(
-      `At your current spending rate, you may run short by Rs. ${Math.round(projectedShortfall).toLocaleString("en-PK")} before ${planningEnd}.`
-    );
-    recommendations.push(
-      `Try keeping daily spending under Rs. ${Math.round(recommendedDailyLimit).toLocaleString("en-PK")} for the next ${remainingDays} day${remainingDays === 1 ? "" : "s"}.`
-    );
-  } else if (totalPeriodPool > 0 && pctSpent > pctElapsed + 15) {
-    warningLevel = "caution";
-    warnings.push(
-      `You've spent ${pctSpent}% of your ${period?.frequency ?? settings.tracking_frequency} allowance, while ${pctElapsed}% of the period has passed.`
-    );
-    recommendations.push("Slow down optional spending over the next few days to stay on track.");
-  } else if (projectedEndingBalance < emergencyReserve) {
-    warningLevel = "caution";
-    warnings.push("Your projected ending balance dips into your emergency reserve.");
+    if (foodLevels.basic !== null) {
+      warnings.push(`You are Rs. ${Math.max(0, Math.round(foodLevels.basic - dailyFoodCapacity))} short per day for basic meals.`);
+    }
   }
 
   if (overdueObligations > 0) {
@@ -432,13 +455,16 @@ export function computeBudgetRecommendation(input: BudgetRecommendationInput): B
     );
   }
 
-  if (foodCostSource === "fallback") {
-    recommendations.push("Set up your Food Price Database and Daily Food Routine for more accurate daily limits.");
+  if (requestedPlanningDate && requestedPlanningDate < today) {
+    warnings.push("Your next allowance date has passed. Record the allowance or update the date.");
+  }
+  if (foodBudgetLevel === "not_configured" && (settings.meals_per_day ?? 3) > 0) {
+    recommendations.push("Add food prices in Settings to calculate meal levels.");
   }
 
   if (upcomingObligations > 0) {
     recommendations.push(
-      `Rs. ${Math.round(upcomingObligations).toLocaleString("en-PK")} is reserved for upcoming expenses due on or before ${periodEnd}.`
+      `Rs. ${Math.round(upcomingObligations).toLocaleString("en-PK")} is reserved for upcoming expenses due on or before ${planningEnd}.`
     );
   }
 
@@ -448,12 +474,8 @@ export function computeBudgetRecommendation(input: BudgetRecommendationInput): B
     explanation = "No eligible spending balance is currently available across your active accounts. Add your account balance or record an allowance to generate a daily plan.";
   } else if (warningLevel === "insufficient") {
     explanation = `You have Rs. ${Math.round(availableSpendingMoney).toLocaleString("en-PK")} available across active accounts, but upcoming obligations (Rs. ${Math.round(upcomingObligations).toLocaleString("en-PK")}), reserves (Rs. ${Math.round(emergencyReserve).toLocaleString("en-PK")}), and essential costs exceed it over the next ${remainingDays} day${remainingDays === 1 ? "" : "s"}.`;
-  } else if (foodCostSource === "routine") {
-    explanation = `You have Rs. ${Math.round(effectivePoolForToday).toLocaleString("en-PK")} spendable for the next ${remainingDays} day${remainingDays === 1 ? "" : "s"} (after reserves and upcoming obligations). Based on your daily food routine (Rs. ${Math.round(estimatedDailyFoodCost).toLocaleString("en-PK")}/day), your realistic daily limit is Rs. ${Math.round(recommendedDailyLimit).toLocaleString("en-PK")}.`;
-  } else if (foodCostSource === "historical") {
-    explanation = `You have Rs. ${Math.round(effectivePoolForToday).toLocaleString("en-PK")} spendable for the next ${remainingDays} day${remainingDays === 1 ? "" : "s"}. Using your recent food spending average (Rs. ${Math.round(estimatedDailyFoodCost).toLocaleString("en-PK")}/day), your recommended daily limit is Rs. ${Math.round(recommendedDailyLimit).toLocaleString("en-PK")}.`;
   } else {
-    explanation = `You have Rs. ${Math.round(effectivePoolForToday).toLocaleString("en-PK")} spendable for the next ${remainingDays} day${remainingDays === 1 ? "" : "s"}. Add items to your Food Price Database so this limit reflects your actual meal costs.`;
+    explanation = `Rs. ${Math.round(effectivePoolForToday).toLocaleString("en-PK")} is available after dues and your emergency reserve for ${remainingDays} day${remainingDays === 1 ? "" : "s"} (including today).`;
   }
 
   return {
@@ -477,6 +499,10 @@ export function computeBudgetRecommendation(input: BudgetRecommendationInput): B
     periodExpenses,
     remainingAllowance,
     recommendedDailyLimit,
+    flexibleDailySpending,
+    foodBudgetAmount: roundMoney(foodBudgetAmount),
+    foodBudgetLevel,
+    dailyShortfall,
     essentialDailyAllowance,
     optionalDailyAllowance,
     estimatedDailyFoodCost,

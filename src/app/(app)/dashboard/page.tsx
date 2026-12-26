@@ -1,171 +1,104 @@
 import Link from "next/link";
-import { ArrowRight, CircleDollarSign, CreditCard, WalletCards } from "lucide-react";
+import { ArrowRight, CalendarClock, CircleDollarSign, CreditCard } from "lucide-react";
 import { createClient } from "@/lib/supabase/server";
 import { summarizeAccounts } from "@/lib/finance/accounts";
 import { computeBudgetRecommendation } from "@/lib/finance/budget-engine";
-import { daysBetween, formatPKR, getTodayLocalDate } from "@/lib/utils";
+import { formatPKR, getTodayLocalDate } from "@/lib/utils";
+import { MealSuggestionsButton } from "@/components/meal-suggestions";
 import type { Account, AllowancePeriod, AllowanceTransaction, Debt, ExpenseCategory, FinancialSettings, FoodPrice, FoodRoutineItem, Transaction, UpcomingExpense } from "@/types/database";
-import { PlanningDaysControl } from "@/components/planning-days-control";
 
-export const metadata = { title: "Dashboard" };
+export const metadata = { title:"Home" };
 
 export default async function DashboardPage() {
   const supabase = await createClient();
-  const { data: { user } } = await supabase.auth.getUser();
+  const { data:{ user } } = await supabase.auth.getUser();
   if (!user) return null;
-
-  const [
-    accountsRes,
-    transactionsRes,
-    categoriesRes,
-    periodsRes,
-    allowanceTxRes,
-    settingsRes,
-    upcomingRes,
-    debtsRes,
-    foodRes,
-    routineItemsRes,
-  ] = await Promise.all([
+  const [accountsRes, transactionsRes, categoriesRes, periodRes, allowanceRes, settingsRes, upcomingRes, debtsRes, pricesRes] = await Promise.all([
     supabase.from("accounts").select("*"),
-    supabase.from("transactions").select("*").order("occurred_at", { ascending: false }).limit(100),
+    supabase.from("transactions").select("*").order("occurred_at", { ascending:false }).limit(100),
     supabase.from("expense_categories").select("*"),
     supabase.from("allowance_periods").select("*").eq("is_active", true).order("start_date", { ascending:false }).limit(1),
     supabase.from("allowance_transactions").select("*").order("local_date", { ascending:false }).limit(100),
     supabase.from("financial_settings").select("*").eq("user_id", user.id).maybeSingle(),
-    supabase.from("upcoming_expenses").select("*").eq("status","pending").order("due_date",{ascending:true}),
-    supabase.from("debts").select("*").neq("status","paid"),
+    supabase.from("upcoming_expenses").select("*").eq("status", "pending").order("due_date", { ascending:true }),
+    supabase.from("debts").select("*").in("status", ["unpaid", "partial"]).eq("debt_type", "i_owe"),
     supabase.from("food_prices").select("*"),
-    supabase.from("food_routine_items").select("*"),
   ]);
-
   const accounts = (accountsRes.data ?? []) as Account[];
   const transactions = (transactionsRes.data ?? []) as Transaction[];
   const categories = (categoriesRes.data ?? []) as ExpenseCategory[];
-  const period = (periodsRes.data?.[0] ?? null) as AllowancePeriod | null;
-  const allowanceTx = (allowanceTxRes.data ?? []) as AllowanceTransaction[];
+  const period = (periodRes.data?.[0] ?? null) as AllowancePeriod | null;
+  const allowanceTransactions = (allowanceRes.data ?? []) as AllowanceTransaction[];
   const settings = (settingsRes.data ?? {
-    tracking_frequency:"monthly", next_allowance_date:null, carry_forward_enabled:true, emergency_reserve:0,
-    daily_transport_estimate:0, daily_university_estimate:0, optional_outing_ratio:.25,
+    tracking_frequency:"monthly", next_allowance_date:null, meals_per_day:3, carry_forward_enabled:true,
+    emergency_reserve:0, daily_transport_estimate:0, daily_university_estimate:0, optional_outing_ratio:.25,
   }) as FinancialSettings;
   const upcoming = (upcomingRes.data ?? []) as UpcomingExpense[];
   const debts = (debtsRes.data ?? []) as Debt[];
-  const foodPrices = (foodRes.data ?? []) as FoodPrice[];
-  const routineItems = (routineItemsRes.data ?? []) as FoodRoutineItem[];
-  const summary = summarizeAccounts(accounts);
+  const foodPrices = (pricesRes.data ?? []) as FoodPrice[];
+  const accountSummary = summarizeAccounts(accounts);
   const today = getTodayLocalDate(settings.timezone ?? "Asia/Karachi");
   const budget = computeBudgetRecommendation({
-    today,
-    totalBalance: summary.totalBalance,
-    availableSpendingMoney: summary.availableSpendingMoney,
-    period,
-    allowanceTransactions: allowanceTx,
-    transactions,
-    categories,
-    upcomingExpenses: upcoming,
-    debts,
-    foodPrices,
-    routineItems,
-    settings,
+    today, totalBalance:accountSummary.totalBalance, availableSpendingMoney:accountSummary.availableSpendingMoney,
+    spendableAccountIds:accounts.filter((account) => account.is_active && account.include_in_available && account.account_type !== "savings").map((account) => account.id),
+    period, allowanceTransactions, transactions, categories, upcomingExpenses:upcoming, debts,
+    foodPrices, routineItems:[] as FoodRoutineItem[], settings,
   });
-  const expenseTransactions = transactions.filter((tx) => tx.tx_type === "expense");
-  const todayTransactions = expenseTransactions.filter((tx) => tx.local_date === today);
+  const dues = [
+    ...upcoming.map((due) => ({ id:due.id, name:due.name, date:due.due_date, amount:Number(due.amount), type:"Payment" })),
+    ...debts.filter((debt) => debt.due_date).map((debt) => ({ id:debt.id, name:debt.person_name, date:debt.due_date!, amount:Number(debt.remaining_amount), type:"Debt" })),
+  ].sort((a,b) => a.date.localeCompare(b.date)).slice(0,3);
+  const recentTransactions = transactions.slice(0,5);
+  const foodLevel = budget.foodBudgetLevel;
+  const foodLevelLabel = settings.meals_per_day === 0
+    ? "Covered by mess"
+    : foodLevel === "not_affordable"
+      ? "Basic meals not covered"
+      : foodLevel === "not_configured"
+        ? "Set up food prices"
+        : `${foodLevel} · ${formatPKR(budget.foodBudgetAmount)}`;
 
-  return (
-    <div className="page">
-      <div className="page-heading">
-        <h1>Financial overview</h1>
-        <p>Here is how your money is doing today.</p>
-      </div>
-
-      <div className="stat-grid">
-        <div className="card stat-card">
-          <div className="stat-label"><span>Total balance</span><WalletCards size={18} /></div>
-          <div className="stat-value positive">{formatPKR(summary.totalBalance)}</div>
-          <div className="stat-sub">Across {summary.activeCount} active accounts</div>
+  return <div className="page">
+    <div className="page-heading"><h1>Home</h1><p>A clear view of what you can spend and what is coming up.</p></div>
+    <div className="grid-2">
+      <section className="card card-pad">
+        <div className="stat-label"><span>Today's daily limit</span><CircleDollarSign size={18} /></div>
+        <div style={{ fontSize:38, lineHeight:1.15, fontWeight:850, margin:"10px 0" }}>{formatPKR(budget.recommendedDailyLimit)}</div>
+        <div style={{ display:"grid", gridTemplateColumns:"1fr 1fr", gap:12, marginBottom:12 }}>
+          <div><span className="stat-sub">Spent today</span><div className="negative" style={{ fontWeight:750 }}>{formatPKR(budget.todaySpending)}</div></div>
+          <div><span className="stat-sub">Left today</span><div style={{ fontWeight:750 }}>{formatPKR(Math.max(0,budget.remainingTodayAllowance))}</div></div>
+          <div><span className="stat-sub">Food budget</span><div style={{ fontWeight:750 }}>{foodLevelLabel}</div></div>
+          <div><span className="stat-sub">Flexible spending</span><div style={{ fontWeight:750 }}>{formatPKR(budget.flexibleDailySpending)}</div></div>
         </div>
-        <div className="card stat-card">
-          <div className="stat-label"><span>Available today</span><CircleDollarSign size={18} /></div>
-          <div className="stat-value">{formatPKR(budget.remainingTodayAllowance)}</div>
-          <div className="stat-sub">Daily limit {formatPKR(budget.recommendedDailyLimit)}</div>
-        </div>
-        <div className="card stat-card">
-          <div className="stat-label"><span>Spent today</span><CreditCard size={18} /></div>
-          <div className="stat-value negative">{formatPKR(budget.todaySpending)}</div>
-          <div className="stat-sub">{todayTransactions.length} transaction{todayTransactions.length === 1 ? "" : "s"}</div>
-        </div>
-        <div className="card stat-card">
-          <div className="stat-label"><span>Upcoming expenses</span><CreditCard size={18} /></div>
-          <div className="stat-value">{formatPKR(budget.upcomingObligations)}</div>
-          <div className="stat-sub">{upcoming.length} payment{upcoming.length === 1 ? "" : "s"} pending</div>
-        </div>
-      </div>
-
-      <div className="grid-2" style={{ marginTop:16 }}>
-        <section className="card card-pad">
-          <div style={{ display:"flex", justifyContent:"space-between", alignItems:"center", marginBottom:14 }}>
-            <div><h2 style={{ margin:0, fontSize:16 }}>Accounts</h2><p className="stat-sub">Your combined balance</p></div>
-            <Link className="btn btn-secondary" href="/accounts">Manage <ArrowRight size={15} /></Link>
-          </div>
-          <div className="grid-3">
-            {accounts.filter((a) => a.is_active).slice(0,6).map((account) => (
-              <Link href={`/accounts?account=${account.id}`} key={account.id} style={{ textDecoration:"none", color:"inherit" }} className="card account-card">
-                <div className="account-card-header">
-                  <div className="account-icon" style={{ background:account.color }}><WalletCards size={18} /></div>
-                  <span className="badge">{account.account_type}</span>
-                </div>
-                <p style={{ margin:"16px 0 4px", color:"#64748b", fontSize:12 }}>{account.name}</p>
-                <strong style={{ fontSize:18 }}>{formatPKR(account.current_balance)}</strong>
-              </Link>
-            ))}
-          </div>
-          {accounts.length === 0 && <div className="empty">No accounts yet. Add an account to begin.</div>}
-        </section>
-
-        <section className="card card-pad">
-          <h2 style={{ margin:"0 0 14px", fontSize:16 }}>Plan until next allowance</h2>
-          <PlanningDaysControl
-            days={budget.remainingDays}
-            naturalDays={Math.max(1, daysBetween(today, budget.periodEnd) + 1)}
-            spendableBalance={Math.max(0, budget.spendableBalance)}
-          />
-          <div style={{height:16}} />
-          <h2 style={{ margin:"0 0 14px", fontSize:16 }}>Today</h2>
-          <div style={{ display:"flex", justifyContent:"space-between", marginBottom:8 }}>
-            <span style={{ color:"#64748b", fontSize:13 }}>Spent today</span>
-            <strong>{formatPKR(budget.todaySpending)}</strong>
-          </div>
-          <div className="progress">
-            <div className="progress-bar" style={{ width:`${budget.recommendedDailyLimit > 0 ? Math.min(100, budget.todaySpending / budget.recommendedDailyLimit * 100) : 100}%`, background:budget.todaySpending > budget.recommendedDailyLimit ? "#dc2626":"#2563eb" }} />
-          </div>
-          <p style={{ margin:"12px 0 4px", color:"#64748b", fontSize:13 }}>{budget.explanation}</p>
-          <span className={`badge ${budget.warningLevel === "healthy" ? "badge-green" : "badge-red"}`}>{budget.warningLevel}</span>
-        </section>
-      </div>
-
-      <section className="card card-pad" style={{ marginTop:16 }}>
-        <div style={{ display:"flex", justifyContent:"space-between", alignItems:"center", marginBottom:10 }}>
-          <h2 style={{ margin:0, fontSize:16 }}>Recent transactions</h2>
-          <Link className="btn btn-secondary" href="/expenses">View all</Link>
-        </div>
-        <div className="table-wrap">
-          <table className="table">
-            <thead><tr><th>Description</th><th>Account</th><th>Date</th><th style={{ textAlign:"right" }}>Amount</th></tr></thead>
-            <tbody>
-              {transactions.slice(0,8).map((tx) => (
-                <tr key={tx.id}>
-                  <td>{tx.description}</td>
-                  <td>{accounts.find((a) => a.id === tx.account_id)?.name ?? "Account"}</td>
-                  <td>{tx.local_date}</td>
-                  <td style={{ textAlign:"right", color:tx.direction === "in" ? "#059669":"#dc2626", fontWeight:800 }}>
-                    {tx.direction === "in" ? "+" : "-"}{formatPKR(tx.amount)}
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-        {transactions.length === 0 && <div className="empty">No transactions yet.</div>}
+        {budget.dailyShortfall > 0 && <p className="badge badge-red" role="alert">Short by {formatPKR(budget.dailyShortfall)} after dues and reserve.</p>}
+        {budget.warnings.filter((warning) => warning.includes("short per day")).map((warning) => <p key={warning} className="badge badge-red" role="alert">{warning}</p>)}
+        {budget.remainingTodayAllowance < 0 && <p className="badge badge-red" role="alert">Over today's limit by {formatPKR(Math.abs(budget.remainingTodayAllowance))}.</p>}
+        {budget.warnings.filter((warning) => warning.includes("allowance date")).map((warning) => <p key={warning} className="badge badge-red" role="alert">{warning}</p>)}
+        <MealSuggestionsButton level={foodLevel} mealsPerDay={settings.meals_per_day ?? 3} dailyFoodBudget={budget.foodBudgetAmount} />
+      </section>
+      <section className="card card-pad">
+        <div className="stat-label"><span>Available money</span><WalletCardsIcon /></div>
+        <div style={{ fontSize:30, fontWeight:800, margin:"10px 0" }}>{formatPKR(Math.max(0,budget.spendableBalance))}</div>
+        <p className="stat-sub">After upcoming dues, debt due before allowance, and your reserve.</p>
+        <div style={{ display:"flex", alignItems:"center", gap:8, marginTop:18 }}><CalendarClock size={18} /><strong>{budget.remainingDays} day{budget.remainingDays === 1 ? "" : "s"} until allowance</strong></div>
+        <p className="stat-sub" style={{ marginTop:5 }}>Next allowance: {settings.next_allowance_date ?? budget.planningEndDate}</p>
+        <Link className="btn btn-secondary" href="/money" style={{ marginTop:12 }}>Adjust allowance date <ArrowRight size={15} /></Link>
+        {budget.overdueObligations > 0 && <p className="badge badge-red" style={{ display:"block", marginTop:12 }}>Overdue payments: {formatPKR(budget.overdueObligations)}</p>}
       </section>
     </div>
-  );
+    <div className="grid-2" style={{ marginTop:16 }}>
+      <section className="card card-pad">
+        <div style={{ display:"flex", justifyContent:"space-between", alignItems:"center", marginBottom:10 }}><h2 style={{ margin:0, fontSize:16 }}>Next dues</h2><Link href="/plan" className="btn btn-secondary">Plan</Link></div>
+        {dues.length ? <div style={{ display:"grid", gap:10 }}>{dues.map((due) => <div key={`${due.type}-${due.id}`} style={{ display:"flex", justifyContent:"space-between", gap:12 }}><div><strong>{due.name}</strong><div className="stat-sub">{due.type} · {due.date}</div></div><strong>{formatPKR(due.amount)}</strong></div>)}</div> : <p className="empty">No upcoming payments or debts due.</p>}
+      </section>
+      <section className="card card-pad">
+        <div style={{ display:"flex", justifyContent:"space-between", alignItems:"center", marginBottom:10 }}><h2 style={{ margin:0, fontSize:16 }}>Recent transactions</h2><Link href="/history" className="btn btn-secondary">History</Link></div>
+        {recentTransactions.length ? <div style={{ display:"grid", gap:10 }}>{recentTransactions.map((tx) => <div key={tx.id} style={{ display:"flex", justifyContent:"space-between", gap:12 }}><div><strong>{tx.description}</strong><div className="stat-sub">{tx.local_date} · {accounts.find((account) => account.id === tx.account_id)?.name ?? "Account"}</div></div><strong style={{ color:tx.direction === "in" ? "#059669":"#dc2626" }}>{tx.direction === "in" ? "+":"-"}{formatPKR(tx.amount)}</strong></div>)}</div> : <p className="empty">No transactions yet. Use Add to record your first one.</p>}
+      </section>
+    </div>
+  </div>;
+}
+
+function WalletCardsIcon() {
+  return <CreditCard size={18} />;
 }

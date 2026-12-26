@@ -1,5 +1,6 @@
 import type { BudgetRecommendation } from "@/lib/finance/budget-engine";
 import type { MonthSummary, WeekSummary } from "@/lib/finance/history";
+import { generateGeminiText } from "@/lib/finance/gemini-client";
 import { formatPKR, roundMoney } from "@/lib/utils";
 
 export interface FinancialAssistantContext {
@@ -140,14 +141,6 @@ export async function generateAssistantReply(
   question: string,
   ctx: FinancialAssistantContext
 ): Promise<{ content: string; source: "llm" | "deterministic" }> {
-  const apiKey = process.env.AI_API_KEY?.trim();
-  if (!apiKey) {
-    return { content: buildDeterministicAnswer(question, ctx), source: "deterministic" };
-  }
-
-  const baseUrl = (process.env.AI_API_BASE_URL || "https://api.openai.com/v1").replace(/\/+$/, "");
-  const model = process.env.AI_MODEL || "gpt-4o-mini";
-
   // Minimal privacy-respecting summary (no PII, no raw account IDs)
   const minimalSummary = {
     today: ctx.today,
@@ -187,56 +180,17 @@ export async function generateAssistantReply(
     previousWeekExpenses: ctx.previousWeek?.totalExpenses ?? 0,
   };
 
-  try {
-    const controller = new AbortController();
-    const timeout = setTimeout(() => controller.abort(), 10_000);
-
-    const response = await fetch(`${baseUrl}/chat/completions`, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        Authorization: `Bearer ${apiKey}`,
-      },
-      body: JSON.stringify({
-        model,
-        temperature: 0.3,
-        max_tokens: 400,
-        messages: [
-          {
-            role: "system",
-            content:
-              "You are Finus AI, a concise personal finance assistant using Pakistani Rupees (Rs.). " +
-              "NEVER invent numbers or do arithmetic differently from the provided JSON summary. " +
-              "Always cite exact Rs. figures from the summary, explain recommendations practically for a university student, and keep answers brief and clear. " +
-              "Money owed to the student is NOT available cash until repaid.",
-          },
-          {
-            role: "system",
-            content: `Verified financial summary JSON: ${JSON.stringify(minimalSummary)}`,
-          },
-          {
-            role: "user",
-            content: question,
-          },
-        ],
-      }),
-      signal: controller.signal,
-    });
-
-    clearTimeout(timeout);
-
-    if (!response.ok) {
-      return { content: buildDeterministicAnswer(question, ctx), source: "deterministic" };
-    }
-
-    const data = await response.json();
-    const text = data?.choices?.[0]?.message?.content;
-    if (typeof text === "string" && text.trim().length > 0) {
-      return { content: text.trim(), source: "llm" };
-    }
-    return { content: buildDeterministicAnswer(question, ctx), source: "deterministic" };
-  } catch {
-    return { content: buildDeterministicAnswer(question, ctx), source: "deterministic" };
-  }
+  const text = await generateGeminiText({
+    timeoutMs:10_000,
+    systemInstruction:
+      "You are Finus AI, a concise personal finance assistant using Pakistani Rupees (Rs.). " +
+      "Never invent numbers or do arithmetic differently from the provided JSON summary. " +
+      "Always cite exact Rs. figures from the summary, explain recommendations practically for a student, and keep answers brief and clear. " +
+      "Money owed to the student is not available cash until repaid.",
+    input:`Verified financial summary JSON:\n${JSON.stringify(minimalSummary)}\n\nUser question:\n${question}`,
+  });
+  return text
+    ? { content:text, source:"llm" }
+    : { content:buildDeterministicAnswer(question,ctx), source:"deterministic" };
 }
 

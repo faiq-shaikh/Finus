@@ -36,6 +36,7 @@ export interface FinancialSettings {
   user_id: string;
   tracking_frequency: TrackingFrequency;
   next_allowance_date: string | null;
+  meals_per_day: number;
   carry_forward_enabled: boolean;
   emergency_reserve: number;
   daily_transport_estimate: number;
