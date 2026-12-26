@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 466 370">
+  <rect width="466" height="370" fill="#fff"/>
+  <rect x="139" y="33" width="195" height="195" rx="46" fill="#205cff"/>
+  <g fill="#fff">
+    <rect x="169" y="133" width="23" height="51" rx="11.5"/>
+    <rect x="211" y="108" width="23" height="76" rx="11.5"/>
+    <rect x="253" y="82" width="23" height="102" rx="11.5"/>
+    <rect x="169" y="199" width="107" height="9" rx="4.5"/>
+  </g>
+  <text x="233" y="333" text-anchor="middle" font-family="Arial, Helvetica, sans-serif" font-size="112" font-weight="700" letter-spacing="-5" fill="#205cff">Finus</text>
+</svg>

@@ -3,8 +3,10 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
-import { LoaderCircle, WalletCards } from "lucide-react";
+import { LoaderCircle } from "lucide-react";
 import { createClient } from "@/lib/supabase/client";
+import { getAuthRedirectUrl } from "@/lib/env";
+import { FinusLogo } from "@/components/finus-logo";
 
 export default function RegisterPage() {
   const router = useRouter();
@@ -27,7 +29,7 @@ export default function RegisterPage() {
         password,
         options: {
           data: { full_name: String(form.get("full_name")), university: String(form.get("university")) },
-          emailRedirectTo: `${window.location.origin}/dashboard`,
+          emailRedirectTo: getAuthRedirectUrl("/dashboard"),
         },
       });
       if (authError) {
@@ -51,9 +53,7 @@ export default function RegisterPage() {
     <main className="auth-page">
       <section className="auth-side">
         <div className="auth-card">
-          <Link className="brand" href="/" style={{ color:"#172033", padding:0 }}>
-            <span className="brand-mark"><WalletCards size={20} /></span>Finus
-          </Link>
+          <Link className="brand brand-auth" href="/"><FinusLogo stacked /></Link>
           <h1>Create your account</h1>
           <p className="subtitle">Create a private space to keep track of your money.</p>
           <form onSubmit={submit} className="form-grid">

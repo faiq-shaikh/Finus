@@ -9,6 +9,7 @@ import {
   ReceiptText, Settings, UtensilsCrossed, WalletCards, X,
 } from "lucide-react";
 import { createClient } from "@/lib/supabase/client";
+import { FinusLogo } from "@/components/finus-logo";
 
 const PRIMARY_NAV_ITEMS = [
   { href: "/dashboard", label: "Dashboard", icon: LayoutDashboard },
@@ -52,8 +53,7 @@ export function DashboardShell({
     <div className="app-shell">
       <aside className={`sidebar ${open ? "open" : ""}`}>
         <Link className="brand" href="/dashboard" onClick={() => setOpen(false)}>
-          <span className="brand-mark"><WalletCards size={20} /></span>
-          Finus
+          <FinusLogo />
         </Link>
         <nav aria-label="Primary navigation">
           {PRIMARY_NAV_ITEMS.map((item) => {

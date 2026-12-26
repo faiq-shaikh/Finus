@@ -3,8 +3,9 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
-import { LoaderCircle, WalletCards } from "lucide-react";
+import { LoaderCircle } from "lucide-react";
 import { createClient } from "@/lib/supabase/client";
+import { FinusLogo } from "@/components/finus-logo";
 
 export default function LoginPage() {
   const router = useRouter();
@@ -39,9 +40,7 @@ export default function LoginPage() {
     <main className="auth-page">
       <section className="auth-side">
         <div className="auth-card">
-          <Link className="brand" href="/" style={{ color:"#172033", padding:0 }}>
-            <span className="brand-mark"><WalletCards size={20} /></span>Finus
-          </Link>
+          <Link className="brand brand-auth" href="/"><FinusLogo stacked /></Link>
           <h1>Welcome back</h1>
           <p className="subtitle">Sign in to manage your money.</p>
           <form onSubmit={submit} className="form-grid">

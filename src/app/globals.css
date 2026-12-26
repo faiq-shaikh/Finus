@@ -42,6 +42,39 @@ button, a { -webkit-tap-highlight-color: transparent; }
   font-weight: 800;
   text-decoration: none;
 }
+.brand-auth {
+  display: inline-flex;
+  padding: 0;
+}
+.finus-logo {
+  display: inline-flex;
+  color: #205cff;
+  font-weight: 850;
+  letter-spacing: -.055em;
+  line-height: 1;
+}
+.finus-logo-horizontal {
+  align-items: center;
+  gap: 9px;
+  font-size: 21px;
+}
+.finus-logo-horizontal img {
+  width: 36px;
+  height: 36px;
+}
+.sidebar .finus-logo-horizontal {
+  color: #fff;
+}
+.finus-logo-stacked {
+  width: 150px;
+  flex-direction: column;
+  align-items: flex-start;
+}
+.finus-logo-stacked img {
+  display: block;
+  width: 150px;
+  height: auto;
+}
 .brand-mark {
   display: grid;
   width: 36px;

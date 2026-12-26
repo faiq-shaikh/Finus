@@ -10,6 +10,9 @@ export const metadata: Metadata = {
     template: "%s | Finus",
   },
   description: "A private, AI-assisted personal finance tracker.",
+  icons: {
+    icon: "/favicon.svg",
+  },
 };
 
 export default function RootLayout({ children }: Readonly<{ children: React.ReactNode }>) {
